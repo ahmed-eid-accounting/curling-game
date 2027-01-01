@@ -124,6 +124,9 @@
   const BUTTON_Y = 36.4;
   const RING_OUT = 1.83, RING_MID = 1.22, RING_IN = 0.61, RING_BTN = 0.15;
   const CENTER_X = RINK.w / 2;
+  const VIEW_Y0 = 7.5;        // bottom of the visible sheet (just behind the hog line)
+  const VIEW_SPLIT = 26.5;    // world y where the compressed middle ends
+  const COMPRESS = 0.26;      // vertical squeeze applied to the dead stretch
 
   // ---------------------------------------------------------------- physics
   const FRICTION = 0.28;      // m/s^2, ice drag on a sliding stone
@@ -171,26 +174,36 @@
   // ---------------------------------------------------------------- layout
   let scale = 1, padX = 0, padY = 0;
   function layout() {
-    const availH = window.innerHeight - (window.innerWidth <= 760 ? 200 : 24);
-    const availW = window.innerWidth - (window.innerWidth <= 760 ? 16 : 270);
-    // fit the sheet: keep aspect from the rink, allow some side margin
-    const worldW = RINK.w + 1.2;
-    const worldH = RINK.len + 1.2;
-    scale = Math.min(availW / worldW, availH / worldH);
-    const cw = Math.round(worldW * scale), ch = Math.round(worldH * scale);
+    const availH = window.innerHeight - (window.innerWidth <= 760 ? 190 : 20);
+    const availW = window.innerWidth - (window.innerWidth <= 760 ? 14 : 250);
+    // The sheet is 1:9, so the view crops the empty release end and squeezes
+    // the dead stretch between the hog line and the house. Everything past the
+    // house keeps full scale, which is where the stones actually matter.
+    const viewH = VIEW_Y0 <= 0 ? 0 : 0; // placeholder, replaced below
+    const effH = (VIEW_SPLIT - VIEW_Y0) + (RINK.len - VIEW_SPLIT) * 1;
+    scale = Math.min(availW / (RINK.w + 1.0), availH / (COMPRESS * (VIEW_SPLIT - VIEW_Y0) + (RINK.len - VIEW_SPLIT) + 0.8));
+    const cw = Math.round((RINK.w + 1.0) * scale);
+    const ch = Math.round((COMPRESS * (VIEW_SPLIT - VIEW_Y0) + (RINK.len - VIEW_SPLIT) + 0.8) * scale);
     const dpr = window.devicePixelRatio || 1;
     els.canvas.width = Math.round(cw * dpr);
     els.canvas.height = Math.round(ch * dpr);
     els.canvas.style.width = cw + 'px';
     els.canvas.style.height = ch + 'px';
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    padX = cw / 2;                 // world x=0 maps to padX - (RINK.w/2)*scale
-    padY = ch - 0.6 * scale;       // bottom margin under the hack
+    padX = cw / 2;
+    padY = ch - 0.4 * scale;
   }
   const sx = x => padX + (x - CENTER_X) * scale;
-  const sy = y => padY - y * scale;
+  const sy = y => {
+    const d = y <= VIEW_SPLIT ? (y - VIEW_Y0) * COMPRESS : (VIEW_SPLIT - VIEW_Y0) * COMPRESS + (y - VIEW_SPLIT);
+    return padY - Math.max(d, -0.4) * scale;
+  };
   const wx = px => (px - padX) / scale + CENTER_X;
-  const wy = py => (padY - py) / scale;
+  const wy = py => {
+    const d = (padY - py) / scale;
+    const mid = (VIEW_SPLIT - VIEW_Y0) * COMPRESS;
+    return d <= mid ? VIEW_Y0 + d / COMPRESS : VIEW_SPLIT + (d - mid);
+  };
 
   // ---------------------------------------------------------------- stones
   function newStone(team, x, y) {
@@ -543,7 +556,7 @@
   }
 
   function drawStone(s) {
-    const x = sx(s.x), y = sy(s.y), r = STONE_R * scale;
+    const x = sx(s.x), y = sy(s.y), r = Math.max(STONE_R * scale * 2.2, 7);
     const col = s.team === 'A' ? ['#2b6fd0', '#1a4c94'] : ['#d0453a', '#98281f'];
     ctx.save();
     ctx.beginPath();
