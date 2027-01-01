@@ -1,0 +1,647 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+<title>Slide &amp; Stone - a curling game</title>
+<style>
+  :root {
+    --ice1: #eaf4fb;
+    --ice2: #d3e8f6;
+    --blue: #1d5fbf;
+    --blue-l: #3f86e8;
+    --red: #c0392b;
+    --red-l: #e05a4a;
+    --ink: #16212c;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: #0d1b26;
+    color: var(--ink);
+    font-family: "Segoe UI", Roboto, system-ui, -apple-system, sans-serif;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    touch-action: none;
+  }
+  #app {
+    display: flex;
+    gap: 14px;
+    padding: 10px;
+    align-items: stretch;
+    max-height: 100vh;
+  }
+  #board { position: relative; border-radius: 10px; overflow: hidden; box-shadow: 0 18px 40px rgba(0,0,0,.55); }
+  canvas { display: block; touch-action: none; cursor: crosshair; }
+  #hud {
+    width: 230px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    color: #e8f1f8;
+    font-size: 13px;
+  }
+  .panel { background: #14252f; border: 1px solid #23404f; border-radius: 10px; padding: 10px 12px; }
+  .panel h2 { margin: 0 0 8px; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: #7fb2cf; font-weight: 600; }
+  table.score { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  table.score td { padding: 3px 2px; }
+  table.score td.n { text-align: right; width: 22px; color: #9dc4dc; }
+  table.score td.tot { text-align: right; font-weight: 700; font-size: 16px; }
+  .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+  .sw-blue { background: var(--blue-l); }
+  .sw-red { background: var(--red-l); }
+  .turn { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+  button {
+    font: inherit;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid #2d5165;
+    background: #1b3140;
+    color: #dceaf3;
+    cursor: pointer;
+    transition: background .12s ease;
+  }
+  button:hover { background: #24455a; }
+  button.on { background: #2f7fd0; border-color: #4b9be6; color: #fff; }
+  button:disabled { opacity: .45; cursor: default; }
+  .row { display: flex; gap: 8px; }
+  .row > * { flex: 1; }
+  #msg { min-height: 34px; line-height: 1.35; color: #cfe4f1; }
+  #hint { font-size: 11.5px; color: #86a9bf; line-height: 1.4; }
+  kbd { background: #22394a; border-radius: 4px; padding: 1px 5px; font-size: 11px; border: 1px solid #31576e; }
+  @media (max-width: 760px) {
+    #app { flex-direction: column; gap: 8px; padding: 6px; }
+    #hud { width: auto; flex-direction: row; flex-wrap: wrap; gap: 6px; font-size: 12px; }
+    .panel { flex: 1 1 140px; padding: 8px; }
+    #msg { flex-basis: 100%; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="board"><canvas id="rink"></canvas></div>
+  <div id="hud">
+    <div class="panel">
+      <h2>Scoreboard</h2>
+      <table class="score">
+        <tr><td><span class="swatch sw-blue"></span>You</td><td class="n" id="stonesA">4</td><td class="tot" id="scoreA">0</td></tr>
+        <tr><td><span class="swatch sw-red"></span>Rival</td><td class="n" id="stonesB">4</td><td class="tot" id="scoreB">0</td></tr>
+      </table>
+      <div style="margin-top:8px;font-size:12px;color:#9dc4dc">End <span id="endNo">1</span> of 8 &middot; hammer <span id="hammer">You</span></div>
+    </div>
+    <div class="panel">
+      <h2>Next stone</h2>
+      <div class="turn" id="turnLine"><span class="swatch sw-blue"></span>You</div>
+      <div style="margin-top:8px" class="row">
+        <button id="spinIn" class="on" title="Curl toward the centre on the way down">In-turn</button>
+        <button id="spinOut" title="Curl away from the centre">Out-turn</button>
+      </div>
+    </div>
+    <div class="panel"><div id="msg">Drag back from the hack and release to throw.</div></div>
+    <div class="panel">
+      <div class="row" style="margin-bottom:8px">
+        <button id="newEnd">Next end</button>
+        <button id="newGame">New game</button>
+      </div>
+      <div id="hint">
+        Drag anywhere on the ice to aim: the pull-back sets weight, the direction sets the line.
+        <kbd>I</kbd>/<kbd>O</kbd> switch turn, <kbd>R</kbd> resets a stone that has not been thrown.
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(() => {
+  'use strict';
+
+  // ---------------------------------------------------------------- geometry
+  const RINK = { w: 4.75, len: 42 };          // metres
+  const STONE_R = 0.145;
+  const HACK_Y = 2.6;
+  const HOG_Y = 8.2;
+  const BUTTON_Y = 36.4;
+  const RING_OUT = 1.83, RING_MID = 1.22, RING_IN = 0.61, RING_BTN = 0.15;
+  const CENTER_X = RINK.w / 2;
+
+  // ---------------------------------------------------------------- physics
+  const FRICTION = 0.28;      // m/s^2, ice drag on a sliding stone
+  const CURL_K = 0.0055;      // lateral acceleration per (m/s * spin)
+  const RESTITUTION = 0.88;
+  const MIN_SPEED = 0.022;
+  const MAX_LAUNCH = 4.62;    // m/s at full weight
+  const DT = 1 / 240;
+
+  const STONES_PER_TEAM = 4;
+  const ENDS = 8;
+
+  const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+
+  // ---------------------------------------------------------------- state
+  const game = {
+    end: 1,
+    scores: { A: 0, B: 0 },
+    hammer: 'A',
+    toThrow: 'A',
+    thrown: { A: 0, B: 0 },
+    stones: [],
+    phase: 'aim',           // aim | sliding | end | over
+    spin: 1,                // +1 in-turn, -1 out-turn (from the thrower's view)
+    drag: null,
+    lastResult: ''
+  };
+
+  const els = {
+    canvas: document.getElementById('rink'),
+    scoreA: document.getElementById('scoreA'),
+    scoreB: document.getElementById('scoreB'),
+    stonesA: document.getElementById('stonesA'),
+    stonesB: document.getElementById('stonesB'),
+    endNo: document.getElementById('endNo'),
+    hammer: document.getElementById('hammer'),
+    turnLine: document.getElementById('turnLine'),
+    msg: document.getElementById('msg'),
+    spinIn: document.getElementById('spinIn'),
+    spinOut: document.getElementById('spinOut')
+  };
+  const ctx = els.canvas.getContext('2d');
+
+  // ---------------------------------------------------------------- layout
+  let scale = 1, padX = 0, padY = 0;
+  function layout() {
+    const availH = window.innerHeight - (window.innerWidth <= 760 ? 200 : 24);
+    const availW = window.innerWidth - (window.innerWidth <= 760 ? 16 : 270);
+    // fit the sheet: keep aspect from the rink, allow some side margin
+    const worldW = RINK.w + 1.2;
+    const worldH = RINK.len + 1.2;
+    scale = Math.min(availW / worldW, availH / worldH);
+    const cw = Math.round(worldW * scale), ch = Math.round(worldH * scale);
+    const dpr = window.devicePixelRatio || 1;
+    els.canvas.width = Math.round(cw * dpr);
+    els.canvas.height = Math.round(ch * dpr);
+    els.canvas.style.width = cw + 'px';
+    els.canvas.style.height = ch + 'px';
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    padX = cw / 2;                 // world x=0 maps to padX - (RINK.w/2)*scale
+    padY = ch - 0.6 * scale;       // bottom margin under the hack
+  }
+  const sx = x => padX + (x - CENTER_X) * scale;
+  const sy = y => padY - y * scale;
+  const wx = px => (px - padX) / scale + CENTER_X;
+  const wy = py => (padY - py) / scale;
+
+  // ---------------------------------------------------------------- stones
+  function newStone(team, x, y) {
+    return { team, x, y, vx: 0, vy: 0, spin: 1, moving: false, inPlay: true, id: Math.random().toString(36).slice(2, 8) };
+  }
+
+  function startEnd() {
+    game.stones = [];
+    game.thrown = { A: 0, B: 0 };
+    // the team without the hammer throws first
+    game.toThrow = game.hammer === 'A' ? 'B' : 'A';
+    game.phase = 'aim';
+    game.drag = null;
+    setMsg(`End ${game.end}. ${nameOf(game.toThrow)} to throw first.`);
+    if (game.toThrow === 'B') scheduleCpu();
+    render();
+  }
+
+  function newGame() {
+    game.end = 1;
+    game.scores = { A: 0, B: 0 };
+    game.hammer = 'A';
+    startEnd();
+  }
+
+  const nameOf = t => t === 'A' ? 'You' : 'Rival';
+
+  function setMsg(t) { game.lastResult = t; els.msg.textContent = t; }
+
+  // ---------------------------------------------------------------- throwing
+  function launch(from, vx, vy, spin) {
+    const s = newStone(game.toThrow, from.x, from.y);
+    s.vx = vx; s.vy = vy; s.spin = spin; s.moving = true;
+    game.stones.push(s);
+    game.thrown[game.toThrow]++;
+    game.phase = 'sliding';
+    render();
+  }
+
+  function playerThrow() {
+    const d = game.drag;
+    if (!d) return;
+    const dx = d.x0 - d.x1;         // pull-back direction (slingshot)
+    const dy = d.y0 - d.y1;
+    const pull = Math.hypot(dx, dy);
+    if (pull < 8) { game.drag = null; render(); return; }
+    const power = clamp(pull / (220 * (scale / 12)), 0.04, 1);
+    const speed = MAX_LAUNCH * power;
+    const len = Math.hypot(dx, dy) || 1;
+    // aim: drag up = throw up the sheet; lateral component sets the line
+    const nx = dx / len, ny = -dy / len;
+    const start = { x: clamp(wx(d.x0), 0.4, RINK.w - 0.4), y: HACK_Y };
+    const maxAngle = 0.30;          // radians off straight
+    const ang = clamp(Math.atan2(nx, Math.max(ny, 0.0001)), -maxAngle, maxAngle);
+    const vx = Math.sin(ang) * speed;
+    const vy = Math.cos(ang) * speed;
+    game.drag = null;
+    launch(start, vx, vy, game.spin);
+  }
+
+  // ---------------------------------------------------------------- cpu
+  function scheduleCpu() {
+    if (game.phase !== 'aim' || game.toThrow !== 'B') return;
+    setTimeout(cpuThrow, 700);
+  }
+
+  function cpuThrow() {
+    if (game.phase !== 'aim' || game.toThrow !== 'B') return;
+    // pick a target: button, or a guard in front of the house when the end is young
+    const mine = game.stones.filter(s => s.team === 'B' && s.inPlay && !s.moving);
+    const theirs = game.stones.filter(s => s.team === 'A' && s.inPlay && !s.moving);
+    let targetY = BUTTON_Y + (Math.random() - 0.5) * 0.9;
+    let targetX = CENTER_X + (Math.random() - 0.5) * 1.1;
+    if (game.thrown.B === 0 && game.thrown.A > 0) { targetY = 30.5; targetX = CENTER_X; }
+    if (mine.length && theirs.length) {
+      const near = theirs.reduce((a, b) => dist(a, { x: CENTER_X, y: BUTTON_Y }) < dist(b, { x: CENTER_X, y: BUTTON_Y }) ? a : b);
+      if (dist(near, { x: CENTER_X, y: BUTTON_Y }) < 1.2) { targetX = near.x; targetY = near.y; }
+    }
+    const start = { x: clamp(targetX * 0.25 + CENTER_X * 0.75, 0.5, RINK.w - 0.5), y: HACK_Y };
+    const dy = targetY - start.y;
+    const dx = targetX - start.x;
+    // speed needed to travel dy, plus curl drift correction
+    const spin = Math.random() < 0.5 ? 1 : -1;
+    const need = Math.sqrt(2 * FRICTION * Math.abs(dy));
+    const drift = CURL_K * need * spin * (Math.abs(dy) / Math.max(need, 0.1)) * 0.5;
+    const ang = Math.atan2(dx - drift, Math.abs(dy));
+    const err = (Math.random() - 0.5) * 0.05;               // ±2.5% weight
+    const speed = clamp(need * (1 + err) + 0.05, 1.2, MAX_LAUNCH);
+    launch(start, Math.sin(ang) * speed, Math.cos(ang) * speed, spin);
+  }
+
+  // ---------------------------------------------------------------- physics
+  function step(dt) {
+    let anyMoving = false;
+    for (const s of game.stones) {
+      if (!s.moving) continue;
+      const sp = Math.hypot(s.vx, s.vy);
+      if (sp <= MIN_SPEED) { s.vx = 0; s.vy = 0; s.moving = false; continue; }
+      anyMoving = true;
+      // friction along the direction of travel
+      const ux = s.vx / sp, uy = s.vy / sp;
+      const dec = FRICTION * dt;
+      const nsp = Math.max(0, sp - dec);
+      s.vx = ux * nsp; s.vy = uy * nsp;
+      // curl: lateral acceleration, strongest while the stone is still fast
+      const lat = CURL_K * nsp * s.spin * (sp / MAX_LAUNCH + 0.35);
+      s.vx += (-uy) * lat * dt;
+      s.vy += (ux) * lat * dt;
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+      // side walls: the stone stops against the board
+      if (s.x < STONE_R) { s.x = STONE_R; s.vx = Math.abs(s.vx) * 0.2; }
+      if (s.x > RINK.w - STONE_R) { s.x = RINK.w - STONE_R; s.vx = -Math.abs(s.vx) * 0.2; }
+      if (s.y < STONE_R) { s.y = STONE_R; s.vy = Math.abs(s.vy) * 0.2; }
+      // past the back line = out of play
+      if (s.y > RINK.len - STONE_R) { s.inPlay = false; s.moving = false; s.vx = s.vy = 0; }
+    }
+    collide();
+    return anyMoving;
+  }
+
+  function collide() {
+    const live = game.stones.filter(s => s.inPlay);
+    for (let i = 0; i < live.length; i++) {
+      for (let j = i + 1; j < live.length; j++) {
+        const a = live[i], b = live[j];
+        let dx = b.x - a.x, dy = b.y - a.y;
+        let d = Math.hypot(dx, dy);
+        if (d === 0) { dx = 0.001; d = 0.001; }
+        const minD = STONE_R * 2;
+        if (d >= minD) continue;
+        const nx = dx / d, ny = dy / d;
+        // separate
+        const overlap = (minD - d) / 2;
+        a.x -= nx * overlap; a.y -= ny * overlap;
+        b.x += nx * overlap; b.y += ny * overlap;
+        // relative velocity along the normal
+        const rvx = b.vx - a.vx, rvy = b.vy - a.vy;
+        const vn = rvx * nx + rvy * ny;
+        if (vn > 0) continue;                     // separating already
+        const imp = -(1 + RESTITUTION) * vn / 2;  // equal masses
+        a.vx -= imp * nx; a.vy -= imp * ny;
+        b.vx += imp * nx; b.vy += imp * ny;
+        a.moving = Math.hypot(a.vx, a.vy) > MIN_SPEED;
+        b.moving = Math.hypot(b.vx, b.vy) > MIN_SPEED;
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- scoring
+  function scoreEnd() {
+    const inHouse = game.stones.filter(s =>
+      s.inPlay && s.y > BUTTON_Y - RING_OUT && s.y < BUTTON_Y + RING_OUT &&
+      dist(s, { x: CENTER_X, y: BUTTON_Y }) <= RING_OUT);
+    if (!inHouse.length) return { team: null, points: 0 };
+    const d = s => dist(s, { x: CENTER_X, y: BUTTON_Y });
+    inHouse.sort((a, b) => d(a) - d(b));
+    const team = inHouse[0].team;
+    let points = 0;
+    for (const s of inHouse) {
+      if (s.team !== team) break;
+      points++;
+    }
+    return { team, points };
+  }
+
+  function endOfEnd() {
+    const { team, points } = scoreEnd();
+    if (team && points > 0) {
+      game.scores[team] += points;
+      game.hammer = team;                     // the scorer takes the hammer
+      setMsg(`End ${game.end}: ${nameOf(team)} score${points > 1 ? 's' : ''} ${points}.`);
+    } else {
+      game.hammer = game.toThrow === 'A' ? 'B' : 'A';
+      setMsg(`End ${game.end}: blanked end, hammer moves to ${nameOf(game.hammer)}.`);
+    }
+    game.phase = 'end';
+    if (game.end >= ENDS) {
+      game.phase = 'over';
+      const a = game.scores.A, b = game.scores.B;
+      setMsg(a === b ? `Match drawn ${a}-${b}.` : (a > b ? `You win ${a}-${b}.` : `Rival wins ${b}-${a}.`));
+    }
+    render();
+  }
+
+  function nextEnd() {
+    if (game.phase === 'over') { newGame(); return; }
+    if (game.phase === 'sliding') return;
+    if (game.phase === 'aim') { endOfEnd(); return; }
+    game.end++;
+    startEnd();
+  }
+
+  // ---------------------------------------------------------------- loop
+  let last = performance.now();
+  function frame(now) {
+    const real = Math.min((now - last) / 1000, 0.05);
+    last = now;
+    if (game.phase === 'sliding') {
+      let t = 0;
+      while (t < real) {
+        const moving = step(DT);
+        t += DT;
+        if (!moving) {
+          settle();
+          break;
+        }
+      }
+    }
+    render();
+    requestAnimationFrame(frame);
+  }
+
+  function settle() {
+    const remaining = STONES_PER_TEAM - game.thrown.A + STONES_PER_TEAM - game.thrown.B;
+    if (game.thrown.A >= STONES_PER_TEAM && game.thrown.B >= STONES_PER_TEAM) {
+      endOfEnd();
+      return;
+    }
+    game.toThrow = game.toThrow === 'A' ? 'B' : 'A';
+    game.phase = 'aim';
+    if (game.toThrow === 'B') {
+      setMsg('Rival is lining up.');
+      scheduleCpu();
+    } else {
+      setMsg('Your stone. Drag back and release.');
+    }
+    render();
+  }
+
+  // ---------------------------------------------------------------- drawing
+  function render() {
+    const w = els.canvas.width / (window.devicePixelRatio || 1);
+    const h = els.canvas.height / (window.devicePixelRatio || 1);
+    // ice
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, '#eaf6fd');
+    g.addColorStop(1, '#cfe6f5');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+
+    // pebble texture
+    ctx.save();
+    ctx.globalAlpha = 0.05;
+    ctx.fillStyle = '#1c3d55';
+    for (let i = 0; i < 260; i++) {
+      const px = (i * 97 % 1000) / 1000 * w;
+      const py = (i * 53 % 1000) / 1000 * h;
+      ctx.fillRect(px, py, 1.4, 1.4);
+    }
+    ctx.restore();
+
+    // sheet edges
+    ctx.strokeStyle = 'rgba(40,80,110,.35)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(sx(0), sy(0)); ctx.lineTo(sx(0), sy(RINK.len));
+    ctx.moveTo(sx(RINK.w), sy(0)); ctx.lineTo(sx(RINK.w), sy(RINK.len));
+    ctx.stroke();
+
+    // hog line
+    ctx.strokeStyle = 'rgba(200,40,40,.55)';
+    ctx.lineWidth = Math.max(2, scale * 0.05);
+    ctx.beginPath();
+    ctx.moveTo(sx(0), sy(HOG_Y)); ctx.lineTo(sx(RINK.w), sy(HOG_Y));
+    ctx.stroke();
+
+    // hack
+    ctx.fillStyle = '#2b3a45';
+    ctx.fillRect(sx(CENTER_X) - 9, sy(HACK_Y), 18, 6);
+
+    // house
+    const cx = sx(CENTER_X), cy = sy(BUTTON_Y);
+    const rings = [
+      [RING_OUT, '#eef4f8', '#9fb8c8'],
+      [RING_MID, '#c0392b', '#c0392b'],
+      [RING_IN, '#eef4f8', '#9fb8c8'],
+      [RING_BTN, '#1d5fbf', '#1d5fbf']
+    ];
+    for (const [r, fill, stroke] of rings) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * scale, 0, Math.PI * 2);
+      ctx.fillStyle = fill;
+      ctx.fill();
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+    // tee line + centre line
+    ctx.strokeStyle = 'rgba(40,80,110,.25)';
+    ctx.beginPath();
+    ctx.moveTo(sx(0), sy(BUTTON_Y)); ctx.lineTo(sx(RINK.w), sy(BUTTON_Y));
+    ctx.stroke();
+
+    // aim guide
+    if (game.phase === 'aim' && game.toThrow === 'A') drawGuide();
+
+    // stones
+    for (const s of game.stones) drawStone(s);
+
+    // drag indicator
+    if (game.drag) {
+      ctx.save();
+      ctx.setLineDash([6, 6]);
+      ctx.strokeStyle = 'rgba(20,60,90,.45)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(game.drag.x1, game.drag.y1);
+      ctx.lineTo(game.drag.x0, game.drag.y0);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  function drawGuide() {
+    // straight guide from the hack plus a hint of the curl
+    const pull = game.drag ? Math.hypot(game.drag.x0 - game.drag.x1, game.drag.y0 - game.drag.y1) : 0;
+    const power = game.drag ? clamp(pull / (220 * (scale / 12)), 0.04, 1) : 0.6;
+    const speed = MAX_LAUNCH * power;
+    const travel = (speed * speed) / (2 * FRICTION);
+    const startX = game.drag ? clamp(wx(game.drag.x0), 0.4, RINK.w - 0.4) : CENTER_X;
+    let ang = 0;
+    if (game.drag) {
+      const dx = game.drag.x0 - game.drag.x1, dy = game.drag.y0 - game.drag.y1;
+      const len = Math.hypot(dx, dy) || 1;
+      ang = clamp(Math.atan2(dx / len, Math.max(-dy / len, 0.0001)), -0.30, 0.30);
+    }
+    const tStop = speed / FRICTION;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(29,95,191,.5)';
+    ctx.setLineDash([4, 8]);
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    const steps = 26;
+    for (let i = 0; i <= steps; i++) {
+      const t = (i / steps) * tStop;
+      const d = Math.max(0, speed * t - 0.5 * FRICTION * t * t);
+      const x = startX + Math.sin(ang) * d + game.spin * CURL_K * 0.55 * d * d / Math.max(speed, 0.4) * 0.5;
+      const y = HACK_Y + Math.cos(ang) * d;
+      if (i === 0) ctx.moveTo(sx(x), sy(y)); else ctx.lineTo(sx(x), sy(y));
+    }
+    ctx.stroke();
+    ctx.restore();
+    // weight read-out
+    ctx.save();
+    ctx.fillStyle = 'rgba(20,50,75,.75)';
+    ctx.font = '600 12px Segoe UI, system-ui, sans-serif';
+    ctx.fillText(Math.round(power * 100) + '% weight', sx(CENTER_X) - 30, sy(HACK_Y) + 26);
+    ctx.restore();
+  }
+
+  function drawStone(s) {
+    const x = sx(s.x), y = sy(s.y), r = STONE_R * scale;
+    const col = s.team === 'A' ? ['#2b6fd0', '#1a4c94'] : ['#d0453a', '#98281f'];
+    ctx.save();
+    ctx.beginPath();
+    ctx.ellipse(x, y + r * 0.25, r * 0.95, r * 0.45, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(20,50,70,.18)';
+    ctx.fill();
+    const grd = ctx.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.2, x, y, r);
+    grd.addColorStop(0, '#f7fbff');
+    grd.addColorStop(0.55, '#cfd9e2');
+    grd.addColorStop(1, '#8b98a5');
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fillStyle = grd;
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(x, y, r * 0.62, 0, Math.PI * 2);
+    ctx.fillStyle = col[0];
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(x, y, r * 0.3, 0, Math.PI * 2);
+    ctx.fillStyle = col[1];
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // ---------------------------------------------------------------- input
+  function pos(e) {
+    const r = els.canvas.getBoundingClientRect();
+    const p = e.touches ? e.touches[0] : e;
+    return { x: p.clientX - r.left, y: p.clientY - r.top };
+  }
+
+  function down(e) {
+    if (game.phase !== 'aim' || game.toThrow !== 'A') return;
+    e.preventDefault();
+    const p = pos(e);
+    game.drag = { x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+    render();
+  }
+  function move(e) {
+    if (!game.drag) return;
+    e.preventDefault();
+    const p = pos(e);
+    game.drag.x1 = p.x; game.drag.y1 = p.y;
+    render();
+  }
+  function up(e) {
+    if (!game.drag) return;
+    e.preventDefault();
+    playerThrow();
+    render();
+  }
+
+  els.canvas.addEventListener('mousedown', down);
+  window.addEventListener('mousemove', move);
+  window.addEventListener('mouseup', up);
+  els.canvas.addEventListener('touchstart', down, { passive: false });
+  window.addEventListener('touchmove', move, { passive: false });
+  window.addEventListener('touchend', up, { passive: false });
+
+  window.addEventListener('keydown', e => {
+    const k = e.key.toLowerCase();
+    if (k === 'i') setSpin(1);
+    if (k === 'o') setSpin(-1);
+    if (k === 'r' && game.phase === 'aim') { game.drag = null; render(); }
+    if (k === 'n') nextEnd();
+  });
+
+  function setSpin(v) {
+    game.spin = v;
+    els.spinIn.classList.toggle('on', v === 1);
+    els.spinOut.classList.toggle('on', v === -1);
+  }
+  els.spinIn.addEventListener('click', () => setSpin(1));
+  els.spinOut.addEventListener('click', () => setSpin(-1));
+  document.getElementById('newEnd').addEventListener('click', nextEnd);
+  document.getElementById('newGame').addEventListener('click', newGame);
+
+  // ---------------------------------------------------------------- hud
+  function syncHud() {
+    els.scoreA.textContent = game.scores.A;
+    els.scoreB.textContent = game.scores.B;
+    els.stonesA.textContent = STONES_PER_TEAM - game.thrown.A;
+    els.stonesB.textContent = STONES_PER_TEAM - game.thrown.B;
+    els.endNo.textContent = Math.min(game.end, ENDS);
+    els.hammer.textContent = nameOf(game.hammer);
+    els.turnLine.innerHTML = `<span class="swatch ${game.toThrow === 'A' ? 'sw-blue' : 'sw-red'}"></span>${nameOf(game.toThrow)}`;
+    document.getElementById('newEnd').textContent = game.phase === 'over' ? 'Play again' : 'Next end';
+  }
+  const _render = render;
+  render = function () { _render(); syncHud(); };
+
+  // ---------------------------------------------------------------- boot
+  window.addEventListener('resize', () => { layout(); render(); });
+  layout();
+  startEnd();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
